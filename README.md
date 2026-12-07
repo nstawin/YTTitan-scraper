@@ -16,6 +16,7 @@ mit grafischer Desktop-Oberfläche.
 
 - Python 3.10 oder neuer
 - FFmpeg und FFprobe
+- libxcb-cursor0 (für Qt unter X11)
 - Node.js (für die JavaScript-Unterstützung)
 
 ## Installation unter Linux
