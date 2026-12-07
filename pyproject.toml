@@ -9,7 +9,7 @@ description = "YouTube-Video- und Playlist-Downloader"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "yt-dlp",
+    "yt-dlp[default]",
     "PySide6",
 ]
 

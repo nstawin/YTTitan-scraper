@@ -47,6 +47,8 @@ def herunterladen(
         ],
         "outtmpl": str(ziel / dateiname),
         "noplaylist": not playlist,
+        "js_runtimes": {"node": {}},
+        "ignoreerrors": "only_download" if playlist else False,
         "continuedl": True,
         "overwrites": False,
         "progress_hooks": [fortschritt] if fortschritt else [],
@@ -56,4 +58,6 @@ def herunterladen(
         status = downloader.download([url.strip()])
 
         if status != 0:
-            raise RuntimeError("Der Download konnte nicht abgeschlossen werden.")
+            raise RuntimeError(
+                "Download mit Fehlern beendet. Bereits gespeicherte Videos bleiben erhalten."
+            )
