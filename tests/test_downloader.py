@@ -2,7 +2,7 @@
 
 import pytest
 
-from yttitans.downloader import herunterladen, url_gueltig
+from yttitan.downloader import herunterladen, url_gueltig
 
 
 @pytest.mark.parametrize(
@@ -56,7 +56,7 @@ def test_download_optionen(tmp_path, monkeypatch):
             return 0
 
     monkeypatch.setattr(
-        "yttitans.downloader.yt_dlp.YoutubeDL",
+        "yttitan.downloader.yt_dlp.YoutubeDL",
         TestDownloader,
     )
 
@@ -88,7 +88,7 @@ def test_playlist_fehlerbehandlung(tmp_path, monkeypatch):
             return 1
 
     monkeypatch.setattr(
-        "yttitans.downloader.yt_dlp.YoutubeDL",
+        "yttitan.downloader.yt_dlp.YoutubeDL",
         TestDownloader,
     )
 

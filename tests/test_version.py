@@ -2,9 +2,9 @@
 
 from importlib.metadata import version
 
-from yttitans import __version__
+from yttitan import __version__
 
 
 def test_version():
     """Die Paketversion muss der Projektversion entsprechen."""
-    assert __version__ == version("yttitans-scraper")
+    assert __version__ == version("yttitan-scraper")

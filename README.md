@@ -1,4 +1,4 @@
-# YTTitans-scraper
+# YTTitan-scraper
 
 Ein kompakter YouTube-Video- und Playlist-Downloader
 mit grafischer Desktop-Oberfläche.
@@ -21,15 +21,15 @@ mit grafischer Desktop-Oberfläche.
 
 ## Installation unter Linux
 
-    git clone https://github.com/nstawin/YTTitans-scraper.git
-    cd YTTitans-scraper
+    git clone https://github.com/nstawin/YTTitan-scraper.git
+    cd YTTitan-scraper
     python3 -m venv .venv
     source .venv/bin/activate
     python -m pip install -e .
 
 ## Anwendung starten
 
-    python -m yttitans
+    python -m yttitan
 
 ## Entwicklung und Tests
 
