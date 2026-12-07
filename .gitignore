@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Test- und Linter-Dateien
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Zugangsdaten
+.env
+.env.*
+cookies.txt
+*.pem
+*.key
+
+# Mediendateien
+downloads/
+*.mp4
+*.mp3
+*.webm
+*.m4a
+*.part
+
+# Build-Dateien
+build/
+dist/
+
+# Entwicklungsumgebungen
+.idea/
+.vscode/
