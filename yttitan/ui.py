@@ -1,4 +1,4 @@
-"""Grafische Benutzeroberfläche von YTTitans."""
+"""Grafische Benutzeroberfläche von YTTitan."""
 
 import shutil
 from pathlib import Path
@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from yttitans import __version__
-from yttitans.downloader import herunterladen, url_gueltig
+from yttitan import __version__
+from yttitan.downloader import herunterladen, url_gueltig
 
 
 class DownloadThread(QThread):
@@ -70,14 +70,14 @@ class Hauptfenster(QWidget):
         super().__init__()
         self.thread = None
 
-        self.setWindowTitle(f"YTTitans – v{__version__}")
+        self.setWindowTitle(f"YTTitan – v{__version__}")
         self.setMinimumSize(550, 420)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 28, 28, 28)
         layout.setSpacing(14)
 
-        titel = QLabel("YTTitans")
+        titel = QLabel("YTTitan")
         titel.setObjectName("titel")
         layout.addWidget(titel)
 
@@ -107,7 +107,7 @@ class Hauptfenster(QWidget):
 
         ordner_layout = QHBoxLayout()
 
-        self.ziel = QLineEdit(str(Path.home() / "Downloads" / "YTTitans"))
+        self.ziel = QLineEdit(str(Path.home() / "Downloads" / "YTTitan"))
 
         self.ordner_button = QPushButton("Auswählen")
         self.ordner_button.clicked.connect(self.ordner_auswaehlen)

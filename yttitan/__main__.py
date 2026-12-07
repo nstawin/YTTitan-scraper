@@ -1,10 +1,10 @@
-"""Startet die YTTitans-Desktop-Anwendung."""
+"""Startet die YTTitan-Desktop-Anwendung."""
 
 import sys
 
 from PySide6.QtWidgets import QApplication
 
-from yttitans.ui import Hauptfenster
+from yttitan.ui import Hauptfenster
 
 
 def main():
