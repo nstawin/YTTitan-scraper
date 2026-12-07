@@ -11,14 +11,11 @@ def url_gueltig(url: str) -> bool:
     """Prüft, ob eine gültige YouTube-Adresse vorliegt."""
     adresse = urlparse(url.strip())
 
-    return (
-        adresse.scheme in ("http", "https")
-        and adresse.hostname in (
-            "youtube.com",
-            "www.youtube.com",
-            "m.youtube.com",
-            "youtu.be",
-        )
+    return adresse.scheme in ("http", "https") and adresse.hostname in (
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "youtu.be",
     )
 
 
@@ -36,9 +33,7 @@ def herunterladen(
     ziel.mkdir(parents=True, exist_ok=True)
 
     dateiname = (
-        "%(playlist_index|1)s_%(id)s_%(title)s.%(ext)s"
-        if playlist
-        else "%(id)s_%(title)s.%(ext)s"
+        "%(playlist_index|1)s_%(id)s_%(title)s.%(ext)s" if playlist else "%(id)s_%(title)s.%(ext)s"
     )
 
     optionen = {
