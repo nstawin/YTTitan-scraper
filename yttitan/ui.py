@@ -1,4 +1,4 @@
-"""Grafische Benutzeroberfläche von YTTitan."""
+"""Graphical user interface for YTTitan."""
 
 import shutil
 from pathlib import Path
@@ -20,79 +20,80 @@ from PySide6.QtWidgets import (
 
 from yttitan import __version__
 from yttitan.downloader import (
-    DownloadAbgebrochenError,
-    DownloadErgebnis,
-    einzelvideo_url_gueltig,
-    ergebnis_meldung,
-    herunterladen,
-    url_gueltig,
+    DownloadCancelledError,
+    DownloadResult,
+    download_media,
+    is_playlist_url,
+    is_video_url,
+    is_youtube_url,
+    result_message,
 )
 
 
 class DownloadThread(QThread):
-    """Führt den Download im Hintergrund aus."""
+    """Execute a download in a background thread."""
 
-    fortschritt = Signal(int)
+    progress = Signal(int)
     status = Signal(str)
-    erfolgreich = Signal(object)
-    abgebrochen = Signal()
-    fehler = Signal(str)
+    succeeded = Signal(object)
+    cancelled = Signal()
+    failed = Signal(str)
 
-    def __init__(self, url, ziel, playlist):
+    def __init__(self, url, destination, playlist):
         super().__init__()
         self.url = url
-        self.ziel = ziel
+        self.destination = destination
         self.playlist = playlist
-        self._abbruch_event = Event()
+        self._cancel_event = Event()
 
-    def abbrechen(self):
-        """Fordert einen kooperativen Abbruch des Downloads an."""
-        self._abbruch_event.set()
+    def cancel(self):
+        """Request cooperative cancellation of the active download."""
+        self._cancel_event.set()
 
-    def aktualisieren(self, daten):
-        """Übermittelt den aktuellen Fortschritt oder bricht bei Bedarf ab."""
-        if self._abbruch_event.is_set():
-            raise DownloadAbgebrochenError("Download abgebrochen.")
+    def update_progress(self, data):
+        """Emit progress updates or raise if cancellation was requested."""
+        if self._cancel_event.is_set():
+            raise DownloadCancelledError("Download abgebrochen.")
 
-        if daten.get("status") == "downloading":
-            gesamt = daten.get("total_bytes") or daten.get("total_bytes_estimate")
-            geladen = daten.get("downloaded_bytes", 0)
+        if data.get("status") == "downloading":
+            total = data.get("total_bytes") or data.get("total_bytes_estimate")
+            downloaded = data.get("downloaded_bytes", 0)
 
-            if gesamt:
-                self.fortschritt.emit(min(100, int(geladen / gesamt * 100)))
+            if total:
+                self.progress.emit(min(100, int(downloaded / total * 100)))
 
             self.status.emit("Video wird heruntergeladen ...")
 
-        elif daten.get("status") == "finished":
+        elif data.get("status") == "finished":
             self.status.emit("Datei wird verarbeitet ...")
 
     def run(self):
         try:
-            ergebnis = herunterladen(
+            result = download_media(
                 self.url,
-                self.ziel,
+                self.destination,
                 self.playlist,
-                self.aktualisieren,
-                abbrechen=self._abbruch_event,
+                self.update_progress,
+                cancel_event=self._cancel_event,
             )
-        except DownloadAbgebrochenError:
-            self.abgebrochen.emit()
-        except Exception as fehler:
-            self.fehler.emit(str(fehler))
+        except DownloadCancelledError:
+            self.cancelled.emit()
+        except Exception as exc:
+            self.failed.emit(str(exc))
         else:
-            if self._abbruch_event.is_set():
-                self.abgebrochen.emit()
+            if self._cancel_event.is_set():
+                self.cancelled.emit()
             else:
-                self.erfolgreich.emit(ergebnis)
+                self.succeeded.emit(result)
 
 
-class Hauptfenster(QWidget):
-    """Hauptfenster der Anwendung."""
+class MainWindow(QWidget):
+    """Main application window."""
 
     def __init__(self):
         super().__init__()
         self.thread = None
-        self._schliessen_angefordert = False
+        self._close_requested = False
 
         self.setWindowTitle(f"YTTitan – v{__version__}")
         self.setMinimumSize(550, 420)
@@ -101,75 +102,75 @@ class Hauptfenster(QWidget):
         layout.setContentsMargins(28, 28, 28, 28)
         layout.setSpacing(14)
 
-        titel = QLabel("YTTitan")
-        titel.setObjectName("titel")
-        layout.addWidget(titel)
+        title_label = QLabel("YTTitan")
+        title_label.setObjectName("title")
+        layout.addWidget(title_label)
 
-        untertitel = QLabel("Video- und Playlist-Downloader")
-        untertitel.setObjectName("untertitel")
-        layout.addWidget(untertitel)
+        subtitle_label = QLabel("Video- und Playlist-Downloader")
+        subtitle_label.setObjectName("subtitle")
+        layout.addWidget(subtitle_label)
 
         layout.addSpacing(12)
         layout.addWidget(QLabel("YouTube-Adresse"))
 
-        self.url = QLineEdit()
-        self.url.setPlaceholderText("https://www.youtube.com/...")
-        layout.addWidget(self.url)
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("https://www.youtube.com/...")
+        layout.addWidget(self.url_input)
 
-        modus = QHBoxLayout()
+        mode_layout = QHBoxLayout()
 
-        self.einzelvideo = QRadioButton("Einzelvideo")
-        self.einzelvideo.setChecked(True)
+        self.single_video_radio = QRadioButton("Einzelvideo")
+        self.single_video_radio.setChecked(True)
 
-        self.playlist = QRadioButton("Playlist")
+        self.playlist_radio = QRadioButton("Playlist")
 
-        modus.addWidget(self.einzelvideo)
-        modus.addWidget(self.playlist)
-        layout.addLayout(modus)
+        mode_layout.addWidget(self.single_video_radio)
+        mode_layout.addWidget(self.playlist_radio)
+        layout.addLayout(mode_layout)
 
         layout.addWidget(QLabel("Speicherort"))
 
-        ordner_layout = QHBoxLayout()
+        folder_layout = QHBoxLayout()
 
-        self.ziel = QLineEdit(str(Path.home() / "Downloads" / "YTTitan"))
+        self.destination_input = QLineEdit(str(Path.home() / "Downloads" / "YTTitan"))
 
-        self.ordner_button = QPushButton("Auswählen")
-        self.ordner_button.clicked.connect(self.ordner_auswaehlen)
+        self.browse_button = QPushButton("Auswählen")
+        self.browse_button.clicked.connect(self.select_directory)
 
-        ordner_layout.addWidget(self.ziel)
-        ordner_layout.addWidget(self.ordner_button)
+        folder_layout.addWidget(self.destination_input)
+        folder_layout.addWidget(self.browse_button)
 
-        layout.addLayout(ordner_layout)
+        layout.addLayout(folder_layout)
 
-        aktion_layout = QHBoxLayout()
+        action_layout = QHBoxLayout()
 
         self.start_button = QPushButton("Download starten")
         self.start_button.setObjectName("start")
-        self.start_button.clicked.connect(self.download_starten)
+        self.start_button.clicked.connect(self.start_download)
 
-        self.abbrechen_button = QPushButton("Abbrechen")
-        self.abbrechen_button.setEnabled(False)
-        self.abbrechen_button.clicked.connect(self.download_abbrechen)
+        self.cancel_button = QPushButton("Abbrechen")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self.cancel_download)
 
-        aktion_layout.addWidget(self.start_button, 1)
-        aktion_layout.addWidget(self.abbrechen_button)
-        layout.addLayout(aktion_layout)
+        action_layout.addWidget(self.start_button, 1)
+        action_layout.addWidget(self.cancel_button)
+        layout.addLayout(action_layout)
 
         layout.addSpacing(12)
 
-        self.balken = QProgressBar()
-        self.balken.setValue(0)
-        layout.addWidget(self.balken)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setValue(0)
+        layout.addWidget(self.progress_bar)
 
-        self.status = QLabel("Bereit zum Download")
-        self.status.setWordWrap(True)
-        layout.addWidget(self.status)
+        self.status_label = QLabel("Bereit zum Download")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
 
         layout.addStretch()
 
-        version = QLabel(f"MP4 | Version {__version__}")
-        version.setObjectName("untertitel")
-        layout.addWidget(version)
+        version_label = QLabel(f"MP4 | Version {__version__}")
+        version_label.setObjectName("subtitle")
+        layout.addWidget(version_label)
 
         self.setStyleSheet("""
             QWidget {
@@ -177,12 +178,12 @@ class Hauptfenster(QWidget):
                 color: #e5e7eb;
                 font-size: 14px;
             }
-            QLabel#titel {
+            QLabel#title {
                 font-size: 32px;
                 font-weight: bold;
                 color: white;
             }
-            QLabel#untertitel {
+            QLabel#subtitle {
                 color: #9ca3af;
                 font-size: 12px;
             }
@@ -247,22 +248,22 @@ class Hauptfenster(QWidget):
             }
         """)
 
-    def ordner_auswaehlen(self):
-        """Öffnet die Verzeichnisauswahl."""
-        ordner = QFileDialog.getExistingDirectory(
+    def select_directory(self):
+        """Open a directory chooser dialog."""
+        directory = QFileDialog.getExistingDirectory(
             self,
             "Speicherort auswählen",
             str(Path.home()),
         )
 
-        if ordner:
-            self.ziel.setText(ordner)
+        if directory:
+            self.destination_input.setText(directory)
 
-    def download_starten(self):
-        """Prüft die Eingaben und startet den Download."""
-        url = self.url.text().strip()
+    def start_download(self):
+        """Validate user input and start the background download."""
+        url = self.url_input.text().strip()
 
-        if not url_gueltig(url):
+        if not is_youtube_url(url):
             QMessageBox.warning(
                 self,
                 "Ungültige Adresse",
@@ -270,7 +271,7 @@ class Hauptfenster(QWidget):
             )
             return
 
-        if not self.playlist.isChecked() and not einzelvideo_url_gueltig(url):
+        if not self.playlist_radio.isChecked() and not is_video_url(url):
             QMessageBox.warning(
                 self,
                 "Ungültige Einzelvideo-Adresse",
@@ -279,7 +280,17 @@ class Hauptfenster(QWidget):
             )
             return
 
-        if not self.ziel.text().strip():
+        if self.playlist_radio.isChecked() and not is_playlist_url(url):
+            QMessageBox.warning(
+                self,
+                "Ungültige Playlist-Adresse",
+                "Im Playlist-Modus bitte eine gültige Playlist-Adresse oder eine "
+                "Video-Adresse mit Playlist-Parameter eingeben (keine Kanal- oder "
+                "reine Einzelvideo-Adresse).",
+            )
+            return
+
+        if not self.destination_input.text().strip():
             QMessageBox.warning(
                 self,
                 "Speicherort fehlt",
@@ -295,66 +306,70 @@ class Hauptfenster(QWidget):
             )
             return
 
-        self.balken.setValue(0)
-        self.status.setText("Download wird vorbereitet ...")
-        self.eingaben_aktivieren(False)
+        self.progress_bar.setValue(0)
+        self.status_label.setText("Download wird vorbereitet ...")
+        self.set_inputs_enabled(False)
 
         self.thread = DownloadThread(
             url,
-            Path(self.ziel.text().strip()),
-            self.playlist.isChecked(),
+            Path(self.destination_input.text().strip()),
+            self.playlist_radio.isChecked(),
         )
 
-        self.thread.fortschritt.connect(self.balken.setValue)
-        self.thread.status.connect(self.status.setText)
-        self.thread.erfolgreich.connect(self.download_erfolgreich)
-        self.thread.abgebrochen.connect(self.download_abgebrochen)
-        self.thread.fehler.connect(self.download_fehler)
-        self.thread.finished.connect(self.download_beendet)
+        self.thread.progress.connect(self.progress_bar.setValue)
+        self.thread.status.connect(self.status_label.setText)
+        self.thread.succeeded.connect(self.on_download_succeeded)
+        self.thread.cancelled.connect(self.on_download_cancelled)
+        self.thread.failed.connect(self.on_download_failed)
+        self.thread.finished.connect(self.on_download_finished)
         self.thread.start()
 
-    def eingaben_aktivieren(self, aktiv):
-        """Aktiviert oder deaktiviert die Bedienelemente."""
-        for element in (
-            self.url,
-            self.ziel,
-            self.einzelvideo,
-            self.playlist,
-            self.ordner_button,
+    def set_inputs_enabled(self, enabled: bool):
+        """Enable or disable input controls depending on download state."""
+        for widget in (
+            self.url_input,
+            self.destination_input,
+            self.single_video_radio,
+            self.playlist_radio,
+            self.browse_button,
             self.start_button,
         ):
-            element.setEnabled(aktiv)
+            widget.setEnabled(enabled)
 
-        self.abbrechen_button.setEnabled(not aktiv)
+        self.cancel_button.setEnabled(not enabled)
 
-    def download_abbrechen(self):
-        """Bricht einen laufenden Download kontrolliert ab."""
+    def cancel_download(self):
+        """Cancel an active download gracefully."""
         if self.thread is not None and self.thread.isRunning():
-            self.abbrechen_button.setEnabled(False)
-            self.status.setText("Download wird abgebrochen (laufende Schritte werden beendet) ...")
-            self.thread.abbrechen()
+            self.cancel_button.setEnabled(False)
+            self.status_label.setText(
+                "Download wird abgebrochen (laufende Schritte werden beendet) ..."
+            )
+            self.thread.cancel()
 
-    def download_erfolgreich(self, ergebnis: DownloadErgebnis):
-        self.balken.setValue(100)
-        self.status.setText(ergebnis_meldung(ergebnis))
+    def on_download_succeeded(self, result: DownloadResult):
+        self.progress_bar.setValue(100)
+        self.status_label.setText(result_message(result))
 
-    def download_abgebrochen(self):
-        self.status.setText("Download abgebrochen. Bereits gespeicherte Videos bleiben erhalten.")
+    def on_download_cancelled(self):
+        self.status_label.setText(
+            "Download abgebrochen. Bereits gespeicherte Videos bleiben erhalten."
+        )
 
-    def download_fehler(self, meldung):
-        self.status.setText("Download fehlgeschlagen.")
-        QMessageBox.warning(self, "Downloadfehler", meldung)
+    def on_download_failed(self, message: str):
+        self.status_label.setText("Download fehlgeschlagen.")
+        QMessageBox.warning(self, "Downloadfehler", message)
 
-    def download_beendet(self):
-        self.eingaben_aktivieren(True)
-        if self._schliessen_angefordert:
-            self._schliessen_angefordert = False
+    def on_download_finished(self):
+        self.set_inputs_enabled(True)
+        if self._close_requested:
+            self._close_requested = False
             self.close()
 
-    def closeEvent(self, ereignis):
-        """Fragt beim Schließen während eines Downloads nach und wartet auf den Worker."""
+    def closeEvent(self, event):
+        """Prompt before closing during an active download and wait for the worker."""
         if self.thread is not None and self.thread.isRunning():
-            antwort = QMessageBox.question(
+            reply = QMessageBox.question(
                 self,
                 "Download abbrechen?",
                 "Es läuft noch ein Download. Soll er abgebrochen und das Fenster "
@@ -364,9 +379,9 @@ class Hauptfenster(QWidget):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
-            if antwort == QMessageBox.StandardButton.Yes:
-                self._schliessen_angefordert = True
-                self.download_abbrechen()
-            ereignis.ignore()
+            if reply == QMessageBox.StandardButton.Yes:
+                self._close_requested = True
+                self.cancel_download()
+            event.ignore()
         else:
-            ereignis.accept()
+            event.accept()
