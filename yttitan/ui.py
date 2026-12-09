@@ -23,6 +23,7 @@ from yttitan.downloader import (
     DownloadCancelledError,
     DownloadResult,
     download_media,
+    is_playlist_url,
     is_video_url,
     is_youtube_url,
     result_message,
@@ -276,6 +277,16 @@ class MainWindow(QWidget):
                 "Ungültige Einzelvideo-Adresse",
                 "Im Einzelvideo-Modus bitte eine konkrete Video-Adresse eingeben "
                 "(keine Playlist- oder Kanal-Adresse).",
+            )
+            return
+
+        if self.playlist_radio.isChecked() and not is_playlist_url(url):
+            QMessageBox.warning(
+                self,
+                "Ungültige Playlist-Adresse",
+                "Im Playlist-Modus bitte eine gültige Playlist-Adresse oder eine "
+                "Video-Adresse mit Playlist-Parameter eingeben (keine Kanal- oder "
+                "reine Einzelvideo-Adresse).",
             )
             return
 

@@ -99,3 +99,27 @@ def test_close_event_waits_for_worker_on_cancel(tmp_path, monkeypatch):
 
     assert not window.thread.isRunning()
     assert not window.isVisible()
+
+
+def test_ui_playlist_mode_rejects_channel_url(tmp_path, monkeypatch):
+    """Playlist mode in the UI rejects channel URLs with a warning dialog."""
+    _app()
+    warnings = []
+
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda parent, title, text: warnings.append((title, text)),
+    )
+
+    window = MainWindow()
+    window.playlist_radio.setChecked(True)
+    window.url_input.setText("https://www.youtube.com/@examplechannel")
+    window.destination_input.setText(str(tmp_path))
+
+    window.start_download()
+
+    assert len(warnings) == 1
+    assert "Playlist" in warnings[0][0]
+    assert window.thread is None
+    window.close()

@@ -85,6 +85,24 @@ def is_video_url(url: str) -> bool:
     return False
 
 
+def is_playlist_url(url: str) -> bool:
+    """Check whether the given URL points to a playlist or a video with a list parameter."""
+    parsed = _parse_url(url)
+    if parsed is None or not is_youtube_url(url):
+        return False
+
+    list_ids = parse_qs(parsed.query).get("list", [])
+    has_list = any(list_id.strip() for list_id in list_ids)
+    if not has_list:
+        return False
+
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if parsed.hostname != "youtu.be" and path_parts == ["playlist"]:
+        return True
+
+    return is_video_url(url)
+
+
 def _target_file_exists(path: Path) -> bool:
     """Return True if the target file or its remuxed MP4 output exists."""
     if path.is_file():
@@ -183,6 +201,12 @@ def download_media(
         raise ValueError(
             "Im Einzelvideo-Modus werden nur konkrete Video-Adressen unterstützt "
             "(keine Playlist- oder Kanal-Adressen)."
+        )
+
+    if playlist and not is_playlist_url(url):
+        raise ValueError(
+            "Im Playlist-Modus werden nur gültige Playlist-Adressen oder "
+            "Video-Adressen mit Playlist-Parameter unterstützt."
         )
 
     if cancel_event is not None and cancel_event.is_set():

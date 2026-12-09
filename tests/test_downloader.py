@@ -8,6 +8,7 @@ from yttitan.downloader import (
     DownloadCancelledError,
     DownloadResult,
     download_media,
+    is_playlist_url,
     is_video_url,
     is_youtube_url,
     result_message,
@@ -120,10 +121,8 @@ def test_download_options(tmp_path, monkeypatch):
 
     monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
 
-    url = "https://youtu.be/123"
-
-    download_media(url, tmp_path)
-    download_media(url, tmp_path, playlist=True)
+    download_media("https://youtu.be/123", tmp_path)
+    download_media("https://youtu.be/123?list=PL123", tmp_path, playlist=True)
 
     assert captured_options[0]["noplaylist"] is True
     assert captured_options[1]["noplaylist"] is False
@@ -494,3 +493,57 @@ def test_playlist_partial_success_mixed_outcomes(tmp_path, monkeypatch):
     assert result == DownloadResult(successful=2, skipped=1, failed=2)
     assert result.partial_success
     assert result_message(result) == "2 Videos verfügbar, 1 Video übersprungen, 2 fehlgeschlagen."
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/playlist?list=PL123",
+        "https://m.youtube.com/playlist?list=PL123",
+        "https://www.youtube.com/watch?v=123&list=PL456",
+        "https://youtu.be/123?list=PL456",
+        "https://www.youtube.com/shorts/abc123?list=PL456",
+    ],
+)
+def test_valid_playlist_url(url):
+    """Pure playlist URLs and video URLs with a list parameter are accepted."""
+    assert is_playlist_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/@examplechannel",
+        "https://www.youtube.com/@examplechannel/playlists",
+        "https://www.youtube.com/@examplechannel?list=PL123",
+        "https://www.youtube.com/channel/UC123456",
+        "https://www.youtube.com/c/examplechannel",
+        "https://www.youtube.com/user/examplechannel",
+        "https://www.youtube.com/",
+        "https://youtu.be/",
+        "https://www.youtube.com/watch?v=123",
+        "https://youtu.be/123",
+        "https://www.youtube.com/playlist",
+        "https://www.youtube.com/playlist?list=",
+        "http://[::1",
+        "https://example.com/playlist?list=PL123",
+    ],
+)
+def test_invalid_playlist_url(url):
+    """Channel, homepage, single-video, and malformed URLs are rejected in playlist mode."""
+    assert not is_playlist_url(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.youtube.com/@examplechannel",
+        "https://www.youtube.com/channel/UC123456",
+        "https://www.youtube.com/",
+        "https://www.youtube.com/watch?v=123",
+    ],
+)
+def test_playlist_mode_rejects_disallowed_urls(tmp_path, url):
+    """Playlist mode rejects channel, homepage, and plain single-video URLs."""
+    with pytest.raises(ValueError, match="Playlist-Modus"):
+        download_media(url, tmp_path, playlist=True)
