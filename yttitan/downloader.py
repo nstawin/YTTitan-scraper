@@ -2,21 +2,61 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import yt_dlp
+
+YOUTUBE_HOSTS = (
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "youtu.be",
+)
+
+
+def _adresse_parsen(url: str):
+    """Zerlegt eine URL sicher oder gibt bei ungültiger Syntax None zurück."""
+    if not isinstance(url, str):
+        return None
+
+    bereinigt = url.strip()
+    if not bereinigt:
+        return None
+
+    try:
+        return urlparse(bereinigt)
+    except ValueError:
+        return None
 
 
 def url_gueltig(url: str) -> bool:
     """Prüft, ob eine gültige YouTube-Adresse vorliegt."""
-    adresse = urlparse(url.strip())
+    adresse = _adresse_parsen(url)
+    if adresse is None:
+        return False
 
-    return adresse.scheme in ("http", "https") and adresse.hostname in (
-        "youtube.com",
-        "www.youtube.com",
-        "m.youtube.com",
-        "youtu.be",
-    )
+    return adresse.scheme in ("http", "https") and adresse.hostname in YOUTUBE_HOSTS
+
+
+def einzelvideo_url_gueltig(url: str) -> bool:
+    """Prüft, ob eine konkrete Einzelvideo-Adresse vorliegt."""
+    adresse = _adresse_parsen(url)
+    if adresse is None or not url_gueltig(url):
+        return False
+
+    pfad_teile = [teil for teil in adresse.path.split("/") if teil]
+
+    if adresse.hostname == "youtu.be":
+        return len(pfad_teile) == 1
+
+    if pfad_teile == ["watch"]:
+        video_ids = parse_qs(adresse.query).get("v", [])
+        return any(video_id.strip() for video_id in video_ids)
+
+    if len(pfad_teile) == 2 and pfad_teile[0] in ("shorts", "live"):
+        return bool(pfad_teile[1].strip())
+
+    return False
 
 
 def herunterladen(
@@ -28,6 +68,12 @@ def herunterladen(
     """Lädt ein Einzelvideo oder eine Playlist herunter."""
     if not url_gueltig(url):
         raise ValueError("Ungültige YouTube-Adresse.")
+
+    if not playlist and not einzelvideo_url_gueltig(url):
+        raise ValueError(
+            "Im Einzelvideo-Modus werden nur konkrete Video-Adressen unterstützt "
+            "(keine Playlist- oder Kanal-Adressen)."
+        )
 
     ziel = Path(ziel).expanduser().resolve()
     ziel.mkdir(parents=True, exist_ok=True)

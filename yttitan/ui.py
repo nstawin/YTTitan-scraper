@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from yttitan import __version__
-from yttitan.downloader import herunterladen, url_gueltig
+from yttitan.downloader import einzelvideo_url_gueltig, herunterladen, url_gueltig
 
 
 class DownloadThread(QThread):
@@ -229,16 +229,20 @@ class Hauptfenster(QWidget):
         """Prüft die Eingaben und startet den Download."""
         url = self.url.text().strip()
 
-        try:
-            gueltig = url_gueltig(url)
-        except ValueError:
-            gueltig = False
-
-        if not gueltig:
+        if not url_gueltig(url):
             QMessageBox.warning(
                 self,
                 "Ungültige Adresse",
                 "Bitte eine gültige YouTube-Adresse eingeben.",
+            )
+            return
+
+        if not self.playlist.isChecked() and not einzelvideo_url_gueltig(url):
+            QMessageBox.warning(
+                self,
+                "Ungültige Einzelvideo-Adresse",
+                "Im Einzelvideo-Modus bitte eine konkrete Video-Adresse eingeben "
+                "(keine Playlist- oder Kanal-Adresse).",
             )
             return
 
