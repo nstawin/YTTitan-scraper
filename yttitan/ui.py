@@ -18,7 +18,13 @@ from PySide6.QtWidgets import (
 )
 
 from yttitan import __version__
-from yttitan.downloader import einzelvideo_url_gueltig, herunterladen, url_gueltig
+from yttitan.downloader import (
+    DownloadErgebnis,
+    einzelvideo_url_gueltig,
+    ergebnis_meldung,
+    herunterladen,
+    url_gueltig,
+)
 
 
 class DownloadThread(QThread):
@@ -26,7 +32,7 @@ class DownloadThread(QThread):
 
     fortschritt = Signal(int)
     status = Signal(str)
-    erfolgreich = Signal()
+    erfolgreich = Signal(object)
     fehler = Signal(str)
 
     def __init__(self, url, ziel, playlist):
@@ -51,7 +57,7 @@ class DownloadThread(QThread):
 
     def run(self):
         try:
-            herunterladen(
+            ergebnis = herunterladen(
                 self.url,
                 self.ziel,
                 self.playlist,
@@ -60,7 +66,7 @@ class DownloadThread(QThread):
         except Exception as fehler:
             self.fehler.emit(str(fehler))
         else:
-            self.erfolgreich.emit()
+            self.erfolgreich.emit(ergebnis)
 
 
 class Hauptfenster(QWidget):
@@ -291,9 +297,9 @@ class Hauptfenster(QWidget):
         ):
             element.setEnabled(aktiv)
 
-    def download_erfolgreich(self):
+    def download_erfolgreich(self, ergebnis: DownloadErgebnis):
         self.balken.setValue(100)
-        self.status.setText("Download erfolgreich abgeschlossen.")
+        self.status.setText(ergebnis_meldung(ergebnis))
 
     def download_fehler(self, meldung):
         self.status.setText("Download fehlgeschlagen.")

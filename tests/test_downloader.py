@@ -2,7 +2,13 @@
 
 import pytest
 
-from yttitan.downloader import einzelvideo_url_gueltig, herunterladen, url_gueltig
+from yttitan.downloader import (
+    DownloadErgebnis,
+    einzelvideo_url_gueltig,
+    ergebnis_meldung,
+    herunterladen,
+    url_gueltig,
+)
 
 
 @pytest.mark.parametrize(
@@ -96,6 +102,7 @@ def test_download_optionen(tmp_path, monkeypatch):
     class TestDownloader:
         def __init__(self, einstellungen):
             optionen.append(einstellungen)
+            self._download_retcode = 0
 
         def __enter__(self):
             return self
@@ -103,8 +110,8 @@ def test_download_optionen(tmp_path, monkeypatch):
         def __exit__(self, *args):
             pass
 
-        def download(self, urls):
-            return 0
+        def extract_info(self, url, download=True):
+            return {"id": "123"}
 
     monkeypatch.setattr(
         "yttitan.downloader.yt_dlp.YoutubeDL",
@@ -122,12 +129,13 @@ def test_download_optionen(tmp_path, monkeypatch):
 
 
 def test_playlist_fehlerbehandlung(tmp_path, monkeypatch):
-    """Playlist-Downloads sollen bei einzelnen Fehlern fortfahren."""
+    """Playlist-Downloads sollen bei einzelnen Fehlern fortfahren und Totalausfall melden."""
     optionen = []
 
     class TestDownloader:
         def __init__(self, einstellungen):
             optionen.append(einstellungen)
+            self._download_retcode = 1
 
         def __enter__(self):
             return self
@@ -135,8 +143,8 @@ def test_playlist_fehlerbehandlung(tmp_path, monkeypatch):
         def __exit__(self, *args):
             pass
 
-        def download(self, urls):
-            return 1
+        def extract_info(self, url, download=True):
+            return {"entries": [None, None]}
 
     monkeypatch.setattr(
         "yttitan.downloader.yt_dlp.YoutubeDL",
@@ -151,3 +159,112 @@ def test_playlist_fehlerbehandlung(tmp_path, monkeypatch):
         )
 
     assert optionen[0]["ignoreerrors"] == "only_download"
+
+
+def test_playlist_teilerfolg_mit_uebersprungenem_video(tmp_path, monkeypatch):
+    """Teilerfolg bei Playlist-Download liefert Ergebnis statt Fehler."""
+    vorhandene_datei = tmp_path / "1_vid1.mp4"
+    vorhandene_datei.write_text("ok", encoding="utf-8")
+
+    eintraege = [{"requested_downloads": [{"filepath": str(vorhandene_datei)}]} for _ in range(6)]
+    eintraege.append(None)
+
+    class TestDownloader:
+        def __init__(self, einstellungen):
+            self._download_retcode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"entries": eintraege}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", TestDownloader)
+
+    ergebnis = herunterladen(
+        "https://www.youtube.com/playlist?list=123",
+        tmp_path,
+        playlist=True,
+    )
+
+    assert ergebnis == DownloadErgebnis(erfolgreich=6, uebersprungen=1, fehlgeschlagen=0)
+    assert ergebnis.teilerfolg
+    assert not ergebnis.vollstaendig_fehlgeschlagen
+    assert ergebnis_meldung(ergebnis) == "6 Videos verfügbar, 1 Video übersprungen."
+
+
+def test_playlist_teilerfolg_mit_fehlgeschlagenem_video(tmp_path, monkeypatch):
+    """Fehlgeschlagene Einträge ohne Zieldatei werden separat erfasst."""
+    vorhandene_datei = tmp_path / "1_vid1.mp4"
+    vorhandene_datei.write_text("ok", encoding="utf-8")
+    fehlende_datei = tmp_path / "2_vid2.mp4"
+
+    class TestDownloader:
+        def __init__(self, einstellungen):
+            self._download_retcode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {
+                "entries": [
+                    {"requested_downloads": [{"filepath": str(vorhandene_datei)}]},
+                    {"requested_downloads": [{"filepath": str(vorhandene_datei)}]},
+                    {"requested_downloads": [{"filepath": str(fehlende_datei)}]},
+                ]
+            }
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", TestDownloader)
+
+    ergebnis = herunterladen(
+        "https://www.youtube.com/playlist?list=123",
+        tmp_path,
+        playlist=True,
+    )
+
+    assert ergebnis == DownloadErgebnis(erfolgreich=2, uebersprungen=0, fehlgeschlagen=1)
+    assert ergebnis.teilerfolg
+    assert ergebnis_meldung(ergebnis) == "2 Videos verfügbar, 1 fehlgeschlagen."
+
+
+def test_playlist_vollstaendiger_erfolg(tmp_path, monkeypatch):
+    """Ein vollständiger Playlist-Download meldet keinen Teilerfolg."""
+
+    class TestDownloader:
+        def __init__(self, einstellungen):
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"entries": [{"id": "a"}, {"id": "b"}]}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", TestDownloader)
+
+    ergebnis = herunterladen(
+        "https://www.youtube.com/playlist?list=123",
+        tmp_path,
+        playlist=True,
+    )
+
+    assert ergebnis == DownloadErgebnis(erfolgreich=2, uebersprungen=0, fehlgeschlagen=0)
+    assert not ergebnis.teilerfolg
+    assert ergebnis_meldung(ergebnis) == "Download erfolgreich abgeschlossen."
+
+
+def test_ergebnis_meldung_vollstaendiger_fehlschlag():
+    """Ein vollständiger Fehlschlag gibt keine Erfolgsmeldung aus."""
+    ergebnis = DownloadErgebnis(erfolgreich=0, uebersprungen=2, fehlgeschlagen=0)
+    assert ergebnis.vollstaendig_fehlgeschlagen
+    assert ergebnis_meldung(ergebnis) == "Download fehlgeschlagen."
