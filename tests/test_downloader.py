@@ -114,7 +114,9 @@ def test_download_options(tmp_path, monkeypatch):
             pass
 
         def extract_info(self, url, download=True):
-            return {"id": "123"}
+            target_file = tmp_path / "123_test.mp4"
+            target_file.write_text("ok", encoding="utf-8")
+            return {"id": "123", "filepath": str(target_file)}
 
     monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
 
@@ -233,6 +235,10 @@ def test_playlist_partial_success_with_failed_video(tmp_path, monkeypatch):
 
 def test_playlist_complete_success(tmp_path, monkeypatch):
     """A fully successful playlist download does not report partial success."""
+    first_file = tmp_path / "1_a.mp4"
+    second_file = tmp_path / "2_b.mp4"
+    first_file.write_text("ok", encoding="utf-8")
+    second_file.write_text("ok", encoding="utf-8")
 
     class FakeDownloader:
         def __init__(self, settings):
@@ -245,7 +251,12 @@ def test_playlist_complete_success(tmp_path, monkeypatch):
             pass
 
         def extract_info(self, url, download=True):
-            return {"entries": [{"id": "a"}, {"id": "b"}]}
+            return {
+                "entries": [
+                    {"id": "a", "filepath": str(first_file)},
+                    {"id": "b", "filepath": str(second_file)},
+                ]
+            }
 
     monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
 
@@ -314,3 +325,172 @@ def test_download_cancelled_in_progress_hook(tmp_path, monkeypatch):
         )
 
     assert finished_file.exists()
+
+
+def test_single_video_existing_mp4_file_succeeds(tmp_path, monkeypatch):
+    """An existing final MP4 file is counted as a confirmed download success."""
+    target_file = tmp_path / "123_video.mp4"
+    target_file.write_text("mp4-data", encoding="utf-8")
+
+    class FakeDownloader:
+        def __init__(self, settings):
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"id": "123", "requested_downloads": [{"filepath": str(target_file)}]}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
+
+    result = download_media("https://youtu.be/123", tmp_path)
+    assert result == DownloadResult(successful=1, skipped=0, failed=0)
+
+
+def test_single_video_missing_target_file_fails(tmp_path, monkeypatch):
+    """A missing target file must not be counted as a successful download."""
+    missing_file = tmp_path / "123_missing.mp4"
+
+    class FakeDownloader:
+        def __init__(self, settings):
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"id": "123", "requested_downloads": [{"filepath": str(missing_file)}]}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
+
+    with pytest.raises(RuntimeError):
+        download_media("https://youtu.be/123", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"id": "123"},
+        {"id": "123", "requested_downloads": [{}]},
+        {"id": "123", "filepath": ""},
+    ],
+)
+def test_entry_without_filepath_fails(tmp_path, monkeypatch, entry):
+    """Entries containing only an ID or lacking file paths must fail."""
+
+    class FakeDownloader:
+        def __init__(self, settings):
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return entry
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
+
+    with pytest.raises(RuntimeError):
+        download_media("https://youtu.be/123", tmp_path)
+
+
+def test_already_existing_video_counted_as_successful(tmp_path, monkeypatch):
+    """An already existing video file on disk is recognized via its filepath."""
+    existing_file = tmp_path / "123_already_there.mp4"
+    existing_file.write_text("existing-mp4", encoding="utf-8")
+
+    class FakeDownloader:
+        def __init__(self, settings):
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"id": "123", "filepath": str(existing_file)}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
+
+    result = download_media("https://youtu.be/123", tmp_path)
+    assert result == DownloadResult(successful=1, skipped=0, failed=0)
+
+
+def test_remuxed_mp4_after_removed_temp_webm_succeeds(tmp_path, monkeypatch):
+    """Removed temporary WebM files do not cause failure when the final MP4 exists."""
+    temp_webm = tmp_path / "123_video.webm"
+    final_mp4 = tmp_path / "123_video.mp4"
+    final_mp4.write_text("remuxed-mp4", encoding="utf-8")
+
+    class FakeDownloader:
+        def __init__(self, settings):
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {"id": "123", "requested_downloads": [{"filepath": str(temp_webm)}]}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
+
+    result = download_media("https://youtu.be/123", tmp_path)
+    assert result == DownloadResult(successful=1, skipped=0, failed=0)
+
+
+def test_playlist_partial_success_mixed_outcomes(tmp_path, monkeypatch):
+    """Playlist with existing MP4, remuxed MP4, missing file, ID-only entry, and None."""
+    existing_mp4 = tmp_path / "1_first.mp4"
+    existing_mp4.write_text("ok", encoding="utf-8")
+    remuxed_mp4 = tmp_path / "2_second.mp4"
+    remuxed_mp4.write_text("ok", encoding="utf-8")
+    temp_webm = tmp_path / "2_second.webm"
+    missing_mp4 = tmp_path / "3_third.mp4"
+
+    class FakeDownloader:
+        def __init__(self, settings):
+            self._download_retcode = 1
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            return {
+                "entries": [
+                    {"id": "first", "filepath": str(existing_mp4)},
+                    {"id": "second", "requested_downloads": [{"filepath": str(temp_webm)}]},
+                    {"id": "third", "requested_downloads": [{"filepath": str(missing_mp4)}]},
+                    {"id": "fourth"},
+                    None,
+                ]
+            }
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", FakeDownloader)
+
+    result = download_media(
+        "https://www.youtube.com/playlist?list=123",
+        tmp_path,
+        playlist=True,
+    )
+
+    assert result == DownloadResult(successful=2, skipped=1, failed=2)
+    assert result.partial_success
+    assert result_message(result) == "2 Videos verfügbar, 1 Video übersprungen, 2 fehlgeschlagen."

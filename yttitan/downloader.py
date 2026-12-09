@@ -85,8 +85,17 @@ def is_video_url(url: str) -> bool:
     return False
 
 
+def _target_file_exists(path: Path) -> bool:
+    """Return True if the target file or its remuxed MP4 output exists."""
+    if path.is_file():
+        return True
+    if path.suffix.lower() != ".mp4":
+        return path.with_suffix(".mp4").is_file()
+    return False
+
+
 def _entry_exists(entry: dict) -> bool:
-    """Check whether a downloaded or already existing entry is present."""
+    """Check whether a downloaded or already existing target file is present."""
     downloads = entry.get("requested_downloads")
     if isinstance(downloads, list) and downloads:
         paths = [
@@ -94,15 +103,14 @@ def _entry_exists(entry: dict) -> bool:
             for item in downloads
             if isinstance(item, dict) and item.get("filepath")
         ]
-        if paths:
-            return all(Path(path).exists() for path in paths)
-        return True
+        if paths and all(_target_file_exists(Path(path)) for path in paths):
+            return True
 
     filepath = entry.get("filepath")
-    if filepath:
-        return Path(filepath).exists()
+    if isinstance(filepath, str) and filepath.strip():
+        return _target_file_exists(Path(filepath))
 
-    return True
+    return False
 
 
 def _evaluate_result(info: dict | None, status: int, playlist: bool) -> DownloadResult:
