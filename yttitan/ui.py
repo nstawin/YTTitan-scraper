@@ -2,6 +2,7 @@
 
 import shutil
 from pathlib import Path
+from threading import Event
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from yttitan import __version__
 from yttitan.downloader import (
+    DownloadAbgebrochenError,
     DownloadErgebnis,
     einzelvideo_url_gueltig,
     ergebnis_meldung,
@@ -33,6 +35,7 @@ class DownloadThread(QThread):
     fortschritt = Signal(int)
     status = Signal(str)
     erfolgreich = Signal(object)
+    abgebrochen = Signal()
     fehler = Signal(str)
 
     def __init__(self, url, ziel, playlist):
@@ -40,9 +43,17 @@ class DownloadThread(QThread):
         self.url = url
         self.ziel = ziel
         self.playlist = playlist
+        self._abbruch_event = Event()
+
+    def abbrechen(self):
+        """Fordert einen kooperativen Abbruch des Downloads an."""
+        self._abbruch_event.set()
 
     def aktualisieren(self, daten):
-        """Übermittelt den aktuellen Fortschritt."""
+        """Übermittelt den aktuellen Fortschritt oder bricht bei Bedarf ab."""
+        if self._abbruch_event.is_set():
+            raise DownloadAbgebrochenError("Download abgebrochen.")
+
         if daten.get("status") == "downloading":
             gesamt = daten.get("total_bytes") or daten.get("total_bytes_estimate")
             geladen = daten.get("downloaded_bytes", 0)
@@ -62,11 +73,17 @@ class DownloadThread(QThread):
                 self.ziel,
                 self.playlist,
                 self.aktualisieren,
+                abbrechen=self._abbruch_event,
             )
+        except DownloadAbgebrochenError:
+            self.abgebrochen.emit()
         except Exception as fehler:
             self.fehler.emit(str(fehler))
         else:
-            self.erfolgreich.emit(ergebnis)
+            if self._abbruch_event.is_set():
+                self.abgebrochen.emit()
+            else:
+                self.erfolgreich.emit(ergebnis)
 
 
 class Hauptfenster(QWidget):
@@ -75,6 +92,7 @@ class Hauptfenster(QWidget):
     def __init__(self):
         super().__init__()
         self.thread = None
+        self._schliessen_angefordert = False
 
         self.setWindowTitle(f"YTTitan – v{__version__}")
         self.setMinimumSize(550, 420)
@@ -123,10 +141,19 @@ class Hauptfenster(QWidget):
 
         layout.addLayout(ordner_layout)
 
+        aktion_layout = QHBoxLayout()
+
         self.start_button = QPushButton("Download starten")
         self.start_button.setObjectName("start")
         self.start_button.clicked.connect(self.download_starten)
-        layout.addWidget(self.start_button)
+
+        self.abbrechen_button = QPushButton("Abbrechen")
+        self.abbrechen_button.setEnabled(False)
+        self.abbrechen_button.clicked.connect(self.download_abbrechen)
+
+        aktion_layout.addWidget(self.start_button, 1)
+        aktion_layout.addWidget(self.abbrechen_button)
+        layout.addLayout(aktion_layout)
 
         layout.addSpacing(12)
 
@@ -281,6 +308,7 @@ class Hauptfenster(QWidget):
         self.thread.fortschritt.connect(self.balken.setValue)
         self.thread.status.connect(self.status.setText)
         self.thread.erfolgreich.connect(self.download_erfolgreich)
+        self.thread.abgebrochen.connect(self.download_abgebrochen)
         self.thread.fehler.connect(self.download_fehler)
         self.thread.finished.connect(self.download_beendet)
         self.thread.start()
@@ -297,9 +325,21 @@ class Hauptfenster(QWidget):
         ):
             element.setEnabled(aktiv)
 
+        self.abbrechen_button.setEnabled(not aktiv)
+
+    def download_abbrechen(self):
+        """Bricht einen laufenden Download kontrolliert ab."""
+        if self.thread is not None and self.thread.isRunning():
+            self.abbrechen_button.setEnabled(False)
+            self.status.setText("Download wird abgebrochen (laufende Schritte werden beendet) ...")
+            self.thread.abbrechen()
+
     def download_erfolgreich(self, ergebnis: DownloadErgebnis):
         self.balken.setValue(100)
         self.status.setText(ergebnis_meldung(ergebnis))
+
+    def download_abgebrochen(self):
+        self.status.setText("Download abgebrochen. Bereits gespeicherte Videos bleiben erhalten.")
 
     def download_fehler(self, meldung):
         self.status.setText("Download fehlgeschlagen.")
@@ -307,15 +347,26 @@ class Hauptfenster(QWidget):
 
     def download_beendet(self):
         self.eingaben_aktivieren(True)
+        if self._schliessen_angefordert:
+            self._schliessen_angefordert = False
+            self.close()
 
     def closeEvent(self, ereignis):
-        """Verhindert das Schließen während eines Downloads."""
+        """Fragt beim Schließen während eines Downloads nach und wartet auf den Worker."""
         if self.thread is not None and self.thread.isRunning():
-            QMessageBox.information(
+            antwort = QMessageBox.question(
                 self,
-                "Download läuft",
-                "Bitte den laufenden Download abschließen lassen.",
+                "Download abbrechen?",
+                "Es läuft noch ein Download. Soll er abgebrochen und das Fenster "
+                "geschlossen werden?\n"
+                "(Während blockierender Netzwerk- oder FFmpeg-Schritte kann der "
+                "Abbruch kurz verzögert greifen.)",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
+            if antwort == QMessageBox.StandardButton.Yes:
+                self._schliessen_angefordert = True
+                self.download_abbrechen()
             ereignis.ignore()
         else:
             ereignis.accept()

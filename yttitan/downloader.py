@@ -3,9 +3,11 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 from urllib.parse import parse_qs, urlparse
 
 import yt_dlp
+from yt_dlp.utils import DownloadCancelled
 
 YOUTUBE_HOSTS = (
     "youtube.com",
@@ -13,6 +15,10 @@ YOUTUBE_HOSTS = (
     "m.youtube.com",
     "youtu.be",
 )
+
+
+class DownloadAbgebrochenError(Exception):
+    """Wird ausgelöst, wenn ein laufender Download kontrolliert abgebrochen wurde."""
 
 
 @dataclass
@@ -152,8 +158,14 @@ def herunterladen(
     ziel: Path,
     playlist: bool = False,
     fortschritt: Callable | None = None,
+    abbrechen: Event | None = None,
 ) -> DownloadErgebnis:
-    """Lädt ein Einzelvideo oder eine Playlist herunter."""
+    """Lädt ein Einzelvideo oder eine Playlist herunter.
+
+    Der Abbruch erfolgt kooperativ über das übergebene Event und den
+    Fortschritts-Callback von yt-dlp. Während blockierender Netzwerkaufrufe
+    oder laufender FFmpeg-Verarbeitung kann der Abbruch leicht verzögert greifen.
+    """
     if not url_gueltig(url):
         raise ValueError("Ungültige YouTube-Adresse.")
 
@@ -163,12 +175,21 @@ def herunterladen(
             "(keine Playlist- oder Kanal-Adressen)."
         )
 
+    if abbrechen is not None and abbrechen.is_set():
+        raise DownloadAbgebrochenError("Download abgebrochen.")
+
     ziel = Path(ziel).expanduser().resolve()
     ziel.mkdir(parents=True, exist_ok=True)
 
     dateiname = (
         "%(playlist_index|1)s_%(id)s_%(title)s.%(ext)s" if playlist else "%(id)s_%(title)s.%(ext)s"
     )
+
+    def _fortschritt_hook(daten: dict) -> None:
+        if abbrechen is not None and abbrechen.is_set():
+            raise DownloadAbgebrochenError("Download abgebrochen.")
+        if fortschritt is not None:
+            fortschritt(daten)
 
     optionen = {
         "format": "bv[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv+ba/b",
@@ -185,11 +206,18 @@ def herunterladen(
         "ignoreerrors": "only_download" if playlist else False,
         "continuedl": True,
         "overwrites": False,
-        "progress_hooks": [fortschritt] if fortschritt else [],
+        "progress_hooks": [_fortschritt_hook] if (fortschritt or abbrechen is not None) else [],
     }
 
     with yt_dlp.YoutubeDL(optionen) as downloader:
-        info = downloader.extract_info(url.strip(), download=True)
+        try:
+            info = downloader.extract_info(url.strip(), download=True)
+        except DownloadCancelled as fehler:
+            raise DownloadAbgebrochenError("Download abgebrochen.") from fehler
+
+        if abbrechen is not None and abbrechen.is_set():
+            raise DownloadAbgebrochenError("Download abgebrochen.")
+
         status = getattr(downloader, "_download_retcode", 0)
         ergebnis = _ergebnis_auswerten(info, status, playlist)
 

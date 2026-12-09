@@ -1,8 +1,11 @@
 """Tests für die Download-Engine."""
 
+from threading import Event
+
 import pytest
 
 from yttitan.downloader import (
+    DownloadAbgebrochenError,
     DownloadErgebnis,
     einzelvideo_url_gueltig,
     ergebnis_meldung,
@@ -268,3 +271,52 @@ def test_ergebnis_meldung_vollstaendiger_fehlschlag():
     ergebnis = DownloadErgebnis(erfolgreich=0, uebersprungen=2, fehlgeschlagen=0)
     assert ergebnis.vollstaendig_fehlgeschlagen
     assert ergebnis_meldung(ergebnis) == "Download fehlgeschlagen."
+
+
+def test_download_abbruch_vor_start(tmp_path):
+    """Ein gesetztes Abbruch-Event beendet den Download sofort vor dem Start."""
+    abbruch = Event()
+    abbruch.set()
+
+    with pytest.raises(DownloadAbgebrochenError):
+        herunterladen(
+            "https://youtu.be/123",
+            tmp_path,
+            abbrechen=abbruch,
+        )
+
+
+def test_download_abbruch_im_fortschritt(tmp_path, monkeypatch):
+    """Ein Abbruch im Fortschritts-Hook bricht kooperativ ab und erhält fertige Dateien."""
+    abbruch = Event()
+    fertige_datei = tmp_path / "1_vid1.mp4"
+    fertige_datei.write_text("fertig", encoding="utf-8")
+
+    class TestDownloader:
+        def __init__(self, einstellungen):
+            self.hooks = einstellungen["progress_hooks"]
+            self._download_retcode = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            abbruch.set()
+            for hook in self.hooks:
+                hook({"status": "downloading", "downloaded_bytes": 10, "total_bytes": 100})
+            return {"entries": []}
+
+    monkeypatch.setattr("yttitan.downloader.yt_dlp.YoutubeDL", TestDownloader)
+
+    with pytest.raises(DownloadAbgebrochenError):
+        herunterladen(
+            "https://www.youtube.com/playlist?list=123",
+            tmp_path,
+            playlist=True,
+            abbrechen=abbruch,
+        )
+
+    assert fertige_datei.exists()
