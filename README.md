@@ -5,8 +5,9 @@ mit grafischer Desktop-Oberfläche.
 
 ## Funktionen
 
-- Einzelne YouTube-Videos herunterladen
-- Vollständige Playlisten herunterladen
+- Einzelne YouTube-Videos herunterladen (mit Prüfung auf konkrete Video-Adressen)
+- Vollständige Playlisten herunterladen (inklusive Anzeige von Teilerfolgen)
+- Laufende Downloads kontrolliert abbrechen
 - Videos im MP4-Format speichern
 - Speicherort frei auswählen
 - Download-Fortschritt anzeigen
