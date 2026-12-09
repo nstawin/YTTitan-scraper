@@ -4,11 +4,11 @@ Eine kompakte Python-Desktop-Anwendung zum Herunterladen einzelner YouTube-Video
 
 ## Ansichten
 
-| Hauptfenster | Laufender Download (simuliert) |
+| Hauptfenster | Laufender Download |
 | --- | --- |
 | ![Hauptfenster im Ausgangszustand](docs/screenshots/main-window.png) | ![Laufender Download mit Fortschrittsanzeige](docs/screenshots/download-progress.png) |
 
-| Schließen während eines Downloads (simuliert) |
+| Schließen während eines Downloads |
 | --- |
 | ![Bestätigungsdialog beim Schließen während eines laufenden Downloads](docs/screenshots/cancel-confirmation.png) |
 
