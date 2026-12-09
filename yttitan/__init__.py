@@ -1,3 +1,3 @@
-"""YouTube-Video- und Playlist-Downloader."""
+"""YouTube video and playlist downloader."""
 
 __version__ = "0.1.2"

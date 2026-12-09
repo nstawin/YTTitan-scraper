@@ -1,4 +1,4 @@
-"""Download-Engine für YouTube-Videos und Playlisten."""
+"""Download engine for YouTube videos and playlists."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,181 +17,183 @@ YOUTUBE_HOSTS = (
 )
 
 
-class DownloadAbgebrochenError(Exception):
-    """Wird ausgelöst, wenn ein laufender Download kontrolliert abgebrochen wurde."""
+class DownloadCancelledError(Exception):
+    """Raised when an active download is cancelled gracefully."""
 
 
 @dataclass
-class DownloadErgebnis:
-    """Zusammenfassung eines abgeschlossenen Downloads."""
+class DownloadResult:
+    """Summary of a completed download."""
 
-    erfolgreich: int = 0
-    uebersprungen: int = 0
-    fehlgeschlagen: int = 0
-
-    @property
-    def teilerfolg(self) -> bool:
-        """True, wenn mindestens ein Video verfügbar ist und andere fehlten."""
-        return self.erfolgreich > 0 and (self.uebersprungen > 0 or self.fehlgeschlagen > 0)
+    successful: int = 0
+    skipped: int = 0
+    failed: int = 0
 
     @property
-    def vollstaendig_fehlgeschlagen(self) -> bool:
-        """True, wenn kein einziges Video gespeichert oder gefunden wurde."""
-        return self.erfolgreich == 0
+    def partial_success(self) -> bool:
+        """Return True if at least one video succeeded and others were skipped or failed."""
+        return self.successful > 0 and (self.skipped > 0 or self.failed > 0)
+
+    @property
+    def all_failed(self) -> bool:
+        """Return True if no video was saved or found."""
+        return self.successful == 0
 
 
-def _adresse_parsen(url: str):
-    """Zerlegt eine URL sicher oder gibt bei ungültiger Syntax None zurück."""
+def _parse_url(url: str):
+    """Parse a URL safely or return None on invalid syntax."""
     if not isinstance(url, str):
         return None
 
-    bereinigt = url.strip()
-    if not bereinigt:
+    cleaned = url.strip()
+    if not cleaned:
         return None
 
     try:
-        return urlparse(bereinigt)
+        return urlparse(cleaned)
     except ValueError:
         return None
 
 
-def url_gueltig(url: str) -> bool:
-    """Prüft, ob eine gültige YouTube-Adresse vorliegt."""
-    adresse = _adresse_parsen(url)
-    if adresse is None:
+def is_youtube_url(url: str) -> bool:
+    """Check whether the given string is a valid YouTube URL."""
+    parsed = _parse_url(url)
+    if parsed is None:
         return False
 
-    return adresse.scheme in ("http", "https") and adresse.hostname in YOUTUBE_HOSTS
+    return parsed.scheme in ("http", "https") and parsed.hostname in YOUTUBE_HOSTS
 
 
-def einzelvideo_url_gueltig(url: str) -> bool:
-    """Prüft, ob eine konkrete Einzelvideo-Adresse vorliegt."""
-    adresse = _adresse_parsen(url)
-    if adresse is None or not url_gueltig(url):
+def is_video_url(url: str) -> bool:
+    """Check whether the given URL points to a specific single video."""
+    parsed = _parse_url(url)
+    if parsed is None or not is_youtube_url(url):
         return False
 
-    pfad_teile = [teil for teil in adresse.path.split("/") if teil]
+    path_parts = [part for part in parsed.path.split("/") if part]
 
-    if adresse.hostname == "youtu.be":
-        return len(pfad_teile) == 1
+    if parsed.hostname == "youtu.be":
+        return len(path_parts) == 1
 
-    if pfad_teile == ["watch"]:
-        video_ids = parse_qs(adresse.query).get("v", [])
+    if path_parts == ["watch"]:
+        video_ids = parse_qs(parsed.query).get("v", [])
         return any(video_id.strip() for video_id in video_ids)
 
-    if len(pfad_teile) == 2 and pfad_teile[0] in ("shorts", "live"):
-        return bool(pfad_teile[1].strip())
+    if len(path_parts) == 2 and path_parts[0] in ("shorts", "live"):
+        return bool(path_parts[1].strip())
 
     return False
 
 
-def _eintrag_vorhanden(eintrag: dict) -> bool:
-    """Prüft, ob ein heruntergeladener oder bereits vorhandener Eintrag vorliegt."""
-    downloads = eintrag.get("requested_downloads")
+def _entry_exists(entry: dict) -> bool:
+    """Check whether a downloaded or already existing entry is present."""
+    downloads = entry.get("requested_downloads")
     if isinstance(downloads, list) and downloads:
-        pfade = [
-            dl.get("filepath") for dl in downloads if isinstance(dl, dict) and dl.get("filepath")
+        paths = [
+            item.get("filepath")
+            for item in downloads
+            if isinstance(item, dict) and item.get("filepath")
         ]
-        if pfade:
-            return all(Path(pfad).exists() for pfad in pfade)
+        if paths:
+            return all(Path(path).exists() for path in paths)
         return True
 
-    filepath = eintrag.get("filepath")
+    filepath = entry.get("filepath")
     if filepath:
         return Path(filepath).exists()
 
     return True
 
 
-def _ergebnis_auswerten(info: dict | None, status: int, playlist: bool) -> DownloadErgebnis:
-    """Wertet die Rückgabe von yt-dlp in eine einfache Ergebnisstruktur aus."""
-    ergebnis = DownloadErgebnis()
+def _evaluate_result(info: dict | None, status: int, playlist: bool) -> DownloadResult:
+    """Convert yt-dlp metadata into a DownloadResult summary."""
+    result = DownloadResult()
 
     if info is None:
         if playlist:
-            ergebnis.uebersprungen = 1
+            result.skipped = 1
         else:
-            ergebnis.fehlgeschlagen = 1
-        return ergebnis
+            result.failed = 1
+        return result
 
     if "entries" in info and isinstance(info["entries"], list):
-        for eintrag in info["entries"]:
-            if eintrag is None:
-                ergebnis.uebersprungen += 1
-            elif isinstance(eintrag, dict) and _eintrag_vorhanden(eintrag):
-                ergebnis.erfolgreich += 1
+        for entry in info["entries"]:
+            if entry is None:
+                result.skipped += 1
+            elif isinstance(entry, dict) and _entry_exists(entry):
+                result.successful += 1
             else:
-                ergebnis.fehlgeschlagen += 1
-    elif isinstance(info, dict) and _eintrag_vorhanden(info):
-        ergebnis.erfolgreich = 1
+                result.failed += 1
+    elif isinstance(info, dict) and _entry_exists(info):
+        result.successful = 1
     else:
-        ergebnis.fehlgeschlagen = 1
+        result.failed = 1
 
-    if status != 0 and ergebnis.uebersprungen == 0 and ergebnis.fehlgeschlagen == 0:
-        ergebnis.fehlgeschlagen = 1
+    if status != 0 and result.skipped == 0 and result.failed == 0:
+        result.failed = 1
 
-    return ergebnis
+    return result
 
 
-def ergebnis_meldung(ergebnis: DownloadErgebnis) -> str:
-    """Erstellt eine verständliche deutsche Statusmeldung für ein Download-Ergebnis."""
-    if ergebnis.vollstaendig_fehlgeschlagen:
+def result_message(result: DownloadResult) -> str:
+    """Build a user-facing German status message for a download result."""
+    if result.all_failed:
         return "Download fehlgeschlagen."
 
-    if not ergebnis.teilerfolg:
+    if not result.partial_success:
         return "Download erfolgreich abgeschlossen."
 
-    def _video_text(anzahl: int) -> str:
-        return "1 Video" if anzahl == 1 else f"{anzahl} Videos"
+    def _video_count_text(count: int) -> str:
+        return "1 Video" if count == 1 else f"{count} Videos"
 
-    teile = [f"{_video_text(ergebnis.erfolgreich)} verfügbar"]
-    if ergebnis.uebersprungen > 0:
-        teile.append(f"{_video_text(ergebnis.uebersprungen)} übersprungen")
-    if ergebnis.fehlgeschlagen > 0:
-        teile.append(f"{ergebnis.fehlgeschlagen} fehlgeschlagen")
+    parts = [f"{_video_count_text(result.successful)} verfügbar"]
+    if result.skipped > 0:
+        parts.append(f"{_video_count_text(result.skipped)} übersprungen")
+    if result.failed > 0:
+        parts.append(f"{result.failed} fehlgeschlagen")
 
-    return ", ".join(teile) + "."
+    return ", ".join(parts) + "."
 
 
-def herunterladen(
+def download_media(
     url: str,
-    ziel: Path,
+    destination: Path,
     playlist: bool = False,
-    fortschritt: Callable | None = None,
-    abbrechen: Event | None = None,
-) -> DownloadErgebnis:
-    """Lädt ein Einzelvideo oder eine Playlist herunter.
+    progress: Callable | None = None,
+    cancel_event: Event | None = None,
+) -> DownloadResult:
+    """Download a single video or a playlist.
 
-    Der Abbruch erfolgt kooperativ über das übergebene Event und den
-    Fortschritts-Callback von yt-dlp. Während blockierender Netzwerkaufrufe
-    oder laufender FFmpeg-Verarbeitung kann der Abbruch leicht verzögert greifen.
+    Cancellation is handled cooperatively via cancel_event and the yt-dlp
+    progress hook. During blocking network calls or active FFmpeg processing,
+    cancellation may take effect with a slight delay.
     """
-    if not url_gueltig(url):
+    if not is_youtube_url(url):
         raise ValueError("Ungültige YouTube-Adresse.")
 
-    if not playlist and not einzelvideo_url_gueltig(url):
+    if not playlist and not is_video_url(url):
         raise ValueError(
             "Im Einzelvideo-Modus werden nur konkrete Video-Adressen unterstützt "
             "(keine Playlist- oder Kanal-Adressen)."
         )
 
-    if abbrechen is not None and abbrechen.is_set():
-        raise DownloadAbgebrochenError("Download abgebrochen.")
+    if cancel_event is not None and cancel_event.is_set():
+        raise DownloadCancelledError("Download abgebrochen.")
 
-    ziel = Path(ziel).expanduser().resolve()
-    ziel.mkdir(parents=True, exist_ok=True)
+    destination = Path(destination).expanduser().resolve()
+    destination.mkdir(parents=True, exist_ok=True)
 
-    dateiname = (
+    filename_template = (
         "%(playlist_index|1)s_%(id)s_%(title)s.%(ext)s" if playlist else "%(id)s_%(title)s.%(ext)s"
     )
 
-    def _fortschritt_hook(daten: dict) -> None:
-        if abbrechen is not None and abbrechen.is_set():
-            raise DownloadAbgebrochenError("Download abgebrochen.")
-        if fortschritt is not None:
-            fortschritt(daten)
+    def _progress_hook(data: dict) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelledError("Download abgebrochen.")
+        if progress is not None:
+            progress(data)
 
-    optionen = {
+    options = {
         "format": "bv[vcodec^=avc1]+ba[acodec^=mp4a]/b[ext=mp4]/bv+ba/b",
         "merge_output_format": "mp4",
         "postprocessors": [
@@ -200,30 +202,30 @@ def herunterladen(
                 "preferedformat": "mp4",
             }
         ],
-        "outtmpl": str(ziel / dateiname),
+        "outtmpl": str(destination / filename_template),
         "noplaylist": not playlist,
         "js_runtimes": {"node": {}},
         "ignoreerrors": "only_download" if playlist else False,
         "continuedl": True,
         "overwrites": False,
-        "progress_hooks": [_fortschritt_hook] if (fortschritt or abbrechen is not None) else [],
+        "progress_hooks": [_progress_hook] if (progress or cancel_event is not None) else [],
     }
 
-    with yt_dlp.YoutubeDL(optionen) as downloader:
+    with yt_dlp.YoutubeDL(options) as downloader:
         try:
             info = downloader.extract_info(url.strip(), download=True)
-        except DownloadCancelled as fehler:
-            raise DownloadAbgebrochenError("Download abgebrochen.") from fehler
+        except DownloadCancelled as exc:
+            raise DownloadCancelledError("Download abgebrochen.") from exc
 
-        if abbrechen is not None and abbrechen.is_set():
-            raise DownloadAbgebrochenError("Download abgebrochen.")
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelledError("Download abgebrochen.")
 
         status = getattr(downloader, "_download_retcode", 0)
-        ergebnis = _ergebnis_auswerten(info, status, playlist)
+        result = _evaluate_result(info, status, playlist)
 
-        if ergebnis.vollstaendig_fehlgeschlagen:
+        if result.all_failed:
             raise RuntimeError(
                 "Download mit Fehlern beendet. Bereits gespeicherte Videos bleiben erhalten."
             )
 
-        return ergebnis
+        return result

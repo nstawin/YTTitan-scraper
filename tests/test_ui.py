@@ -1,4 +1,4 @@
-"""Tests für den kontrollierten Download-Abbruch in der Oberfläche."""
+"""Tests for graceful download cancellation in the UI."""
 
 import os
 from threading import Event
@@ -9,66 +9,66 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from yttitan.downloader import DownloadAbgebrochenError
-from yttitan.ui import Hauptfenster
+from yttitan.downloader import DownloadCancelledError
+from yttitan.ui import MainWindow
 
 
 def _app():
     return QApplication.instance() or QApplication([])
 
 
-def test_ui_abbruch_aktiviert_bedienelemente(tmp_path, monkeypatch):
-    """Nach einem Abbruch werden Status und Bedienelemente sauber zurückgesetzt."""
+def test_ui_cancel_re_enables_controls(tmp_path, monkeypatch):
+    """After cancellation, status and controls are cleanly reset."""
     _app()
-    gestartet = Event()
+    started = Event()
 
-    def fake_herunterladen(url, ziel, playlist=False, fortschritt=None, abbrechen=None):
-        gestartet.set()
-        abbrechen.wait(timeout=2)
-        raise DownloadAbgebrochenError("Download abgebrochen.")
+    def fake_download_media(url, destination, playlist=False, progress=None, cancel_event=None):
+        started.set()
+        cancel_event.wait(timeout=2)
+        raise DownloadCancelledError("Download abgebrochen.")
 
-    monkeypatch.setattr("yttitan.ui.herunterladen", fake_herunterladen)
+    monkeypatch.setattr("yttitan.ui.download_media", fake_download_media)
     monkeypatch.setattr("yttitan.ui.shutil.which", lambda _: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         QMessageBox,
         "warning",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Kein Fehlerdialog erwartet")),
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("No warning dialog expected")),
     )
 
-    fenster = Hauptfenster()
-    fenster.url.setText("https://youtu.be/123")
-    fenster.ziel.setText(str(tmp_path))
+    window = MainWindow()
+    window.url_input.setText("https://youtu.be/123")
+    window.destination_input.setText(str(tmp_path))
 
-    fenster.download_starten()
-    assert gestartet.wait(timeout=2)
-    assert not fenster.start_button.isEnabled()
-    assert fenster.abbrechen_button.isEnabled()
+    window.start_download()
+    assert started.wait(timeout=2)
+    assert not window.start_button.isEnabled()
+    assert window.cancel_button.isEnabled()
 
-    schleife = QEventLoop()
-    fenster.thread.finished.connect(schleife.quit)
-    QTimer.singleShot(2000, schleife.quit)
+    loop = QEventLoop()
+    window.thread.finished.connect(loop.quit)
+    QTimer.singleShot(2000, loop.quit)
 
-    fenster.abbrechen_button.click()
-    schleife.exec()
+    window.cancel_button.click()
+    loop.exec()
 
-    assert not fenster.thread.isRunning()
-    assert fenster.start_button.isEnabled()
-    assert not fenster.abbrechen_button.isEnabled()
-    assert "abgebrochen" in fenster.status.text().lower()
-    fenster.close()
+    assert not window.thread.isRunning()
+    assert window.start_button.isEnabled()
+    assert not window.cancel_button.isEnabled()
+    assert "abgebrochen" in window.status_label.text().lower()
+    window.close()
 
 
-def test_close_event_wartet_auf_worker_beim_abbruch(tmp_path, monkeypatch):
-    """Das Fenster schließt erst nach dem kontrollierten Ende des Workers."""
+def test_close_event_waits_for_worker_on_cancel(tmp_path, monkeypatch):
+    """Closing the window waits for the worker thread to finish cancelling."""
     _app()
-    gestartet = Event()
+    started = Event()
 
-    def fake_herunterladen(url, ziel, playlist=False, fortschritt=None, abbrechen=None):
-        gestartet.set()
-        abbrechen.wait(timeout=2)
-        raise DownloadAbgebrochenError("Download abgebrochen.")
+    def fake_download_media(url, destination, playlist=False, progress=None, cancel_event=None):
+        started.set()
+        cancel_event.wait(timeout=2)
+        raise DownloadCancelledError("Download abgebrochen.")
 
-    monkeypatch.setattr("yttitan.ui.herunterladen", fake_herunterladen)
+    monkeypatch.setattr("yttitan.ui.download_media", fake_download_media)
     monkeypatch.setattr("yttitan.ui.shutil.which", lambda _: "/usr/bin/ffmpeg")
     monkeypatch.setattr(
         QMessageBox,
@@ -76,26 +76,26 @@ def test_close_event_wartet_auf_worker_beim_abbruch(tmp_path, monkeypatch):
         lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
     )
 
-    fenster = Hauptfenster()
-    fenster.show()
-    fenster.url.setText("https://youtu.be/123")
-    fenster.ziel.setText(str(tmp_path))
+    window = MainWindow()
+    window.show()
+    window.url_input.setText("https://youtu.be/123")
+    window.destination_input.setText(str(tmp_path))
 
-    fenster.download_starten()
-    assert gestartet.wait(timeout=2)
+    window.start_download()
+    assert started.wait(timeout=2)
 
-    schleife = QEventLoop()
-    fenster.thread.finished.connect(schleife.quit)
-    QTimer.singleShot(2000, schleife.quit)
+    loop = QEventLoop()
+    window.thread.finished.connect(loop.quit)
+    QTimer.singleShot(2000, loop.quit)
 
-    ereignis = QCloseEvent()
-    fenster.closeEvent(ereignis)
+    event = QCloseEvent()
+    window.closeEvent(event)
 
-    assert not ereignis.isAccepted()
-    assert fenster._schliessen_angefordert
+    assert not event.isAccepted()
+    assert window._close_requested
 
-    schleife.exec()
+    loop.exec()
     QApplication.processEvents()
 
-    assert not fenster.thread.isRunning()
-    assert not fenster.isVisible()
+    assert not window.thread.isRunning()
+    assert not window.isVisible()

@@ -1,17 +1,17 @@
-"""Startet die YTTitan-Desktop-Anwendung."""
+"""Entry point for the YTTitan desktop application."""
 
 import sys
 
 from PySide6.QtWidgets import QApplication
 
-from yttitan.ui import Hauptfenster
+from yttitan.ui import MainWindow
 
 
 def main():
-    """Initialisiert die grafische Anwendung."""
+    """Initialize and run the GUI application."""
     app = QApplication(sys.argv)
-    fenster = Hauptfenster()
-    fenster.show()
+    window = MainWindow()
+    window.show()
     return app.exec()
 
 
